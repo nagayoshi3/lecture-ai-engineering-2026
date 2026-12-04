@@ -102,54 +102,61 @@ resource "aws_lambda_function" "chat" {
 
 <!-- 基礎・実装・発展1・発展2の順に進め、できたところまで書いて提出します。 -->
 
-- どこまで進んだか：基礎 / 実装 / 発展1 / 発展2
-- やったこと：
+- どこまで進んだか：基礎
+- やったこと：Terraform でチャットアプリを初回デプロイし、質問を送って Bedrock の応答を確認した。CloudWatch Logs で使用モデル、トークン数、実行時間を確認し、認証なしでチャット API に POST した場合の応答も調べた。
 - 基礎の記録（動作・公開範囲・構成・月額試算。実装・発展1・発展2 は下の欄に書きます）：
-- AI ツールを使った箇所と、自分で確かめた範囲：
-- 気づき・疑問：
 
-### 実装 の記録
+  **動作**
 
-<!-- 実装まで進んだら書きます。 -->
+  Terraform の初回 apply は完了し、36 リソースが作成された。リージョンは us-east-1。CloudWatch Logs で Lambda が Amazon Bedrock を呼び出し、3 回とも回答を生成したことを確認した。モデル ID は `us.amazon.nova-lite-v1:0`。
 
-- 変更したところと理由：
-- plan の差分（最後の行と、変わるリソース）：
-- 変更の前後の結果（同じ質問での違い）：
-- 戻し方と、戻した結果：
+  | Bedrock の応答時刻（2026-12-04 JST） | 入力トークン | 出力トークン | 合計 | Lambda 実行時間（REPORT の Duration） |
+  |---|---:|---:|---:|---:|
+  | 10:08:51.754 | 3 | 54 | 57 | 3,126.28 ms |
+  | 10:10:37.253 | 63 | 160 | 223 | 2,253.26 ms |
+  | 10:10:54.879 | 237 | 169 | 406 | 1,194.64 ms |
 
-### 発展1 の記録
+  1 回目のログには初期化時間 365.38 ms が別途記録されている。会話が進むにつれて入力トークン数が増えた。
 
-<!-- 発展1 まで進んだら書きます。API キーは書きません。 -->
+  **公開範囲**
 
-- 接続先と、使ったモデル：
-- API の仕様（認証・リクエストとレスポンスの形）：
-- API キーの渡し方：
-- 観測した失敗と、その原因・修正の根拠：
-- 動作の結果（Lambda のログなど）：
-- 元に戻した結果（発展2 に進む場合。plan の最後の行と、ログの `Using model:`）：
+  - 画面 URL は https://djrc0iwaeyhuj.cloudfront.net 。CloudFront がログイン前の画面を配信する構成。
+  - チャット API は https://pvjkj9idx8.execute-api.us-east-1.amazonaws.com/prod/chat 。POST は Cognito の認証が必要。認証ヘッダーなしで POST を送ると HTTP 401 Unauthorized が返り、未ログインではチャット API で回答を生成できないことを確認した。
+  - Cognito は管理者によるユーザー作成のみを許可する設定（`allow_admin_create_user_only = true`）。利用者は自分でサインアップできず、管理者が作成したアカウントでログインする。
 
-### 発展2 の記録
+  **構成**
 
-<!-- 発展2 まで進んだら書きます。plan やログは、必要な部分を貼り付けてかまいません（アカウント ID・メールアドレスは伏せます。plan は STEP 3 の手順 5 のコマンドの結果から貼ります）。 -->
+  添付の Terraform plan・apply ログに記載されたリソースから整理した。
 
-- 2-1 判断の基準（Green を出す前に決めたもの）：
-- 2-1 Green の変更：
-- 2-1 各段階の plan の最後の行（エイリアス化・カナリア・切り替え・切り戻し）：
-- 2-1 カナリアの結果（バージョンごとの回数、ログで見た違い）：
-- 2-1 切り替えたか、切り戻したか、その理由：
-- 2-1 切り戻しにかかった時間：
-- 2-1 Terraform を通さずに切り戻したときの plan と、どちらにそろえたか：
-- 2-2 使った AI と、指示（貼り付け）：
-- 2-2 ① デプロイの報告と、自分の判断：
-- 2-2 ② カナリアの状況の報告と、自分の判断：
-- 2-2 ③ 切り替えの報告と、自分の判断：
-- 2-2 AI の誤り・ルールに反した動き、自分で行った 2-1 との違い：
+  | 役割 | Terraform リソース／サービス |
+  |---|---|
+  | ブラウザー向け画面配信 | `aws_cloudfront_distribution.website` |
+  | 画面ファイルの保管 | `aws_s3_bucket.website`、`aws_s3_object.index_html`、`aws_s3_object.frontend`、`aws_s3_object.config_js` |
+  | CloudFront から S3 へのアクセス | `aws_cloudfront_origin_access_control.website`、`aws_s3_bucket_policy.website` |
+  | ユーザー管理・ログイン | `aws_cognito_user_pool.chatbot`、`aws_cognito_user_pool_client.chatbot`、`aws_cognito_user.allowed` |
+  | チャット API と認証 | `aws_api_gateway_rest_api.chatbot`、`aws_api_gateway_authorizer.cognito`、`aws_api_gateway_integration.chat_post` |
+  | チャット処理 | `aws_lambda_function.chat` |
+  | 回答生成 | Amazon Bedrock の Amazon Nova Lite。Lambda が IAM ポリシー `aws_iam_role_policy.chat_lambda_bedrock` の権限で呼び出す |
+  | 実行ログ | `aws_cloudwatch_log_group.chat_lambda` |
+
+  **推論の月額試算**
+
+  利用者 100 人 × 1 日 10 回 × 月 20 日で、月 20,000 回の質問を仮定した。成功した 3 回の実測平均は入力 101 トークン、出力約 127.67 トークン。Amazon Nova Lite のオンデマンド単価は入力 1,000 トークンあたり 0.00006 USD、出力 1,000 トークンあたり 0.00024 USDとして計算した。
+
+  - 入力分は 20,000 × (303 ÷ 3) ÷ 1,000 × 0.00006 = 0.1212 USD
+  - 出力分は 20,000 × (383 ÷ 3) ÷ 1,000 × 0.00024 = 0.6128 USD
+  - 推論の合計は **月 0.734 USD（約 0.73 USD）**
+
+  無料利用枠控除前の Bedrock 推論費用。Lambda、API Gateway、CloudFront、S3、CloudWatch Logs の料金は別途発生する。3 回の短いやり取りを使った概算のため、会話が長くなると履歴の分だけ入力費用が増える。
+
+  単価の出典は [Amazon Bedrock 料金ページ](https://aws.amazon.com/bedrock/pricing/) と [AWS 公式の Nova モデル単価表](https://aws.amazon.com/blogs/machine-learning/effective-cost-optimization-strategies-for-amazon-bedrock/)。
+
+- AI ツールを使った箇所と、自分で確かめた範囲： ChatGPTを使って、Terraformの実行ログの整理、AWSリソースとアプリ内の役割の対応付け、推論費用の試算、stateロック発生時の対処手順の確認を行った。デプロイと片付けのコマンドは自分で実行し、画面での回答、CloudWatch Logsのトークン数と実行時間、認証なしのAPIリクエストがHTTP 401になること、アプリのリソースとstate用バケットが削除されたことを確認した。
+- 気づき・疑問： 3回のやり取りで、入力トークン数は3、63、237と増えた。会話履歴が入力に含まれるため、同じ質問回数でも、短いやり取りが多い場合と長い会話が続く場合では、推論費用が変わると分かった。実際の利用を想定して会話の長さごとに測定すると、今回の月額試算がどの程度変わるか気になった。
 
 ## 片付け
-
-<!-- 宿題まで書き終え、もう AWS を使わないと決めたときに片付けて、この欄を書いて push します。
-     期限を過ぎても発展を続ける場合は「後で行う」を選んで予定の時期を書き、片付けたらこの欄を書き直して push します。 -->
-
-- 片付けの状況：済 / 後で行う（予定の時期：　　）
-- `terraform destroy` の最後の行：
-- state 用のバケットの削除（`delete-state-bucket.sh` の最後の行。バケット名に含まれるアカウント ID は伏せます）：
+- 片付けの状況：済
+- 削除計画：`terraform plan -destroy` で `Plan: 0 to add, 0 to change, 36 to destroy.` を確認した。
+- 実行経過：確認入力の段階で中断した後、再実行して削除を完了した。CloudFront の削除には 3 分 17 秒かかった。
+- `terraform destroy` の最後の行：`Destroy complete! Resources: 36 destroyed.`
+- state 用のバケットの削除（`delete-state-bucket.sh` の最後の行）：`バケット simplechat-tfstate-[ACCOUNT_ID]-us-east-1 を削除しました。`
